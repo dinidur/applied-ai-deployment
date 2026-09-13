@@ -1,0 +1,12 @@
+tensorflow
+numpy
+ipykernel
+scipy
+pandas
+seaborn
+kagglehub
+ipywidgets
+# Pinned: sklearn >=1.7 ships unsigned .pyd files that Windows Smart App Control
+# blocks ("DLL load failed while importing _middle_term_computer").
+scikit-learn==1.6.1
+Flask

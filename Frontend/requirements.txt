@@ -1,0 +1,4 @@
+# PaddyScan frontend — UI only, no model weights and no TensorFlow.
+# The Flask service in ../Backend owns inference.
+gradio>=4.44,<7
+requests>=2.31
