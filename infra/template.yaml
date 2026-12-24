@@ -1,0 +1,100 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Paddy disease advice API - API Gateway (IAM auth) -> Lambda -> SageMaker endpoint + Bedrock
+
+# Deploy:  sam build --use-container -t infra/template.yaml
+#          sam deploy --guided --parameter-overrides GuardrailId=xxxx GuardrailVersion=1
+
+Parameters:
+  EndpointName:
+    Type: String
+    Default: paddy-cnn-endpoint
+  BedrockModelId:
+    Type: String
+    Default: amazon.nova-lite-v1:0
+  GuardrailId:
+    Type: String
+  GuardrailVersion:
+    Type: String
+    Default: "1"
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 28          # API Gateway gives up at 29 s
+    MemorySize: 512
+
+Resources:
+  AdviceApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      Auth:
+        DefaultAuthorizer: AWS_IAM      # unsigned requests get 403 - no API keys in code
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingRateLimit: 5
+          ThrottlingBurstLimit: 10
+
+  DiagnoseFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../app/
+      Handler: handler.lambda_handler
+      Environment:
+        Variables:
+          ENDPOINT_NAME: !Ref EndpointName
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          GUARDRAIL_ID: !Ref GuardrailId
+          GUARDRAIL_VERSION: !Ref GuardrailVersion
+          USE_COMPREHEND: "true"
+          LOW_CONFIDENCE: "0.60"
+      Policies:          # least privilege: only what this function calls
+        - Statement:
+            - Effect: Allow
+              Action: sagemaker:InvokeEndpoint
+              Resource: !Sub arn:aws:sagemaker:${AWS::Region}:${AWS::AccountId}:endpoint/${EndpointName}
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource:
+                - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/*
+                - !Sub arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*
+            - Effect: Allow
+              Action: bedrock:ApplyGuardrail
+              Resource: !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/${GuardrailId}
+            - Effect: Allow
+              Action: comprehend:DetectPiiEntities
+              Resource: "*"
+      Events:
+        Diagnose:
+          Type: Api
+          Properties:
+            RestApiId: !Ref AdviceApi
+            Path: /diagnose
+            Method: post
+
+  DiagnoseLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${DiagnoseFunction}
+      RetentionInDays: 7
+
+  # Caller role used in the demo (scripts/call_api.py signs requests with it).
+  ApiInvokePolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Allows calling the paddy advice API
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: execute-api:Invoke
+            Resource: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${AdviceApi}/prod/POST/diagnose
+
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${AdviceApi}.execute-api.${AWS::Region}.amazonaws.com/prod/diagnose
+  ApiInvokePolicyArn:
+    Description: Attach to the IAM user/role that is allowed to call the API
+    Value: !Ref ApiInvokePolicy

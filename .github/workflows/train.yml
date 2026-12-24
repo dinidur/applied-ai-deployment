@@ -1,0 +1,45 @@
+# Training workflow: update the SageMaker Pipeline definition and start a run.
+# It can only REGISTER a model (as PendingManualApproval). It cannot deploy.
+name: train-pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      samples_per_class:
+        description: "0 = full dataset; e.g. 150 for a cheap test run"
+        default: "0"
+      epochs:
+        default: "30"
+  push:
+    branches: [main]
+    paths: ["pipeline/**", "config/gate.json"]
+
+permissions:
+  id-token: write   # GitHub OIDC -> short-lived AWS credentials, no keys stored
+  contents: read
+
+jobs:
+  run-pipeline:
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      S3_BUCKET: ${{ vars.S3_BUCKET }}
+      SAGEMAKER_ROLE_ARN: ${{ vars.SAGEMAKER_ROLE_ARN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-pipeline.txt
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PIPELINE_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Upsert and start pipeline
+        env:
+          SAMPLES: ${{ github.event.inputs.samples_per_class || '0' }}
+          EPOCHS: ${{ github.event.inputs.epochs || '30' }}
+        run: |
+          [[ "$SAMPLES" =~ ^[0-9]+$ && "$EPOCHS" =~ ^[0-9]+$ ]] || { echo "inputs must be numbers"; exit 1; }
+          python pipeline/pipeline.py --upsert --start \
+            --param "SamplesPerClass=$SAMPLES" --param "Epochs=$EPOCHS"

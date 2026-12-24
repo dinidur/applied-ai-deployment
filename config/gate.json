@@ -1,0 +1,6 @@
+{
+  "_comment": "Release gate for the paddy CNN. A model is registered only if EVERY threshold is met. Justification: Docs/TECHNICAL_DECISION_NOTE.md, section 2.",
+  "macro_f1_min": 0.75,
+  "accuracy_min": 0.75,
+  "min_class_recall_min": 0.60
+}

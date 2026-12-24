@@ -1,7 +1,10 @@
 
+# Local development API, REUSED from Noob Dev MP3.
+# Changed for this assessment: loads the portable .keras model instead of a pickle
+# (unpickling can run arbitrary code), and debug / public binding are off by default.
+# The cloud deployment does NOT use this file - see app/ and deploy/.
 import os
 import io
-import pickle
 import numpy as np
 from flask import Flask, request, jsonify
 from PIL import Image
@@ -9,16 +12,16 @@ import tensorflow as tf
 
 app = Flask(__name__)
 
-# Define the filename for the pickled model
-pickle_filename = 'cnn_model.pkl'
+MODEL_PATH = os.environ.get(
+    'MODEL_PATH',
+    os.path.join(os.path.dirname(__file__), '..', 'src', 'Notebook', 'best_cnn.keras'))
 
 # Load the model
 try:
-    with open(pickle_filename, 'rb') as file:
-        model = pickle.load(file)
-    print(f"Model loaded successfully from {pickle_filename}")
+    model = tf.keras.models.load_model(MODEL_PATH)
+    print(f"Model loaded successfully from {MODEL_PATH}")
 except FileNotFoundError:
-    print(f"Error: {pickle_filename} not found. Please ensure the model file is in the same directory.")
+    print(f"Error: {MODEL_PATH} not found.")
     model = None # Set model to None to handle errors later
 except Exception as e:
     print(f"Error loading model: {e}")
@@ -67,5 +70,5 @@ def predict():
             return jsonify({'error': f'Error processing image: {e}'}), 500
 
 if __name__ == '__main__':
-    # Use host='0.0.0.0' for external access, debug=True for development
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(debug=os.environ.get('FLASK_DEBUG') == '1',
+            host=os.environ.get('HOST', '127.0.0.1'), port=5000)

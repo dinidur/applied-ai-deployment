@@ -1,0 +1,8 @@
+{
+  "_source": "Noob Dev MP3 final run exp-04, held-out test set (1,562 images). Copied from experiments/experiments.csv and the README results table.",
+  "accuracy": 0.8316,
+  "macro_f1": 0.8228,
+  "weighted_f1": 0.8349,
+  "min_class_recall": 0.655,
+  "n_test_images": 1562
+}

@@ -1,0 +1,27 @@
+# Runs on every push / PR: unit tests for the gate, PII masking, output validation
+# and failure handling. No AWS access needed.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - name: Unit tests
+        run: pytest -q
+      - name: Release gate - good model must pass
+        run: python scripts/local_gate_check.py tests/fixtures/eval_mp3_model.json
+      - name: Release gate - broken model must be rejected
+        run: |
+          if python scripts/local_gate_check.py tests/fixtures/eval_untrained_model.json; then
+            echo "Gate let a broken model through"; exit 1
+          fi

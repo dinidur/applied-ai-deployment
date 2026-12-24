@@ -1,0 +1,8 @@
+{
+  "_source": "Synthetic fixture: what an untrained / broken model looks like (near-chance on 10 classes, one class never predicted).",
+  "accuracy": 0.11,
+  "macro_f1": 0.04,
+  "weighted_f1": 0.05,
+  "min_class_recall": 0.0,
+  "n_test_images": 1562
+}

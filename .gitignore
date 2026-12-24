@@ -5,6 +5,21 @@ build/
 dist/
 wheels/
 *.egg-info
+.pytest_cache/
 
 # Virtual environments
 .venv
+
+# Secrets and local config - never commit
+.env
+.env.*
+*.pem
+credentials*
+samconfig.toml
+
+# Data and large artifacts (dataset is public on Kaggle; models live in S3 / Model Registry)
+dataset/
+*.pkl
+*.tar.gz
+Demo/*.mp4
+.aws-sam/

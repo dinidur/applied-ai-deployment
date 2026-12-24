@@ -1,0 +1,55 @@
+# Release workflow - SEPARATE from training.
+# Deploys only Approved model versions from the SageMaker Model Registry,
+# then verifies what is live with a smoke-test inference.
+name: deploy-model
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "deploy | rollback | verify"
+        type: choice
+        options: [deploy, rollback, verify]
+        default: deploy
+      version:
+        description: "Model package version (blank = latest approved / previous approved)"
+        required: false
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-paddy-cnn      # never two deployments at the same time
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: production    # add required reviewers in GitHub settings = second human check
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      SAGEMAKER_ROLE_ARN: ${{ vars.SAGEMAKER_ROLE_ARN }}
+      ENDPOINT_NAME: paddy-cnn-endpoint
+      MODEL_PACKAGE_GROUP: paddy-cnn
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install boto3
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Run release action
+        env:   # inputs passed as env vars, never pasted into the script (avoids shell injection)
+          ACTION: ${{ github.event.inputs.action }}
+          VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ -n "$VERSION" ]; then
+            [[ "$VERSION" =~ ^[0-9]+$ ]] || { echo "version must be a number"; exit 1; }
+            python deploy/deploy.py "$ACTION" --version "$VERSION"
+          else
+            python deploy/deploy.py "$ACTION"
+          fi

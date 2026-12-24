@@ -1,0 +1,4 @@
+# To define/start the SageMaker pipeline and run deploy scripts from your machine or CI.
+# Training itself runs inside AWS's TensorFlow container, not with these packages.
+sagemaker>=2.232,<3
+boto3>=1.35
