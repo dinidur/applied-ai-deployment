@@ -32,8 +32,11 @@ from sagemaker.workflow.properties import PropertyFile
 from sagemaker.workflow.steps import ProcessingStep, TrainingStep
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = str(ROOT / "pipeline")
-sys.path.insert(0, SRC)
+# Work from the repo root and pass RELATIVE paths to the SageMaker SDK.
+# An absolute Windows path such as "D:\\..." is read by the SDK as a URL with scheme "d".
+os.chdir(ROOT)
+SRC = "pipeline"
+sys.path.insert(0, str(ROOT / SRC))
 from gate import load_thresholds  # noqa: E402
 
 PIPELINE_NAME = os.environ.get("PIPELINE_NAME", "paddy-cnn-pipeline")
@@ -61,7 +64,7 @@ def build_pipeline(role: str, bucket: str) -> Pipeline:
     step_split = ProcessingStep(
         name="SplitData",
         step_args=splitter.run(
-            code=str(ROOT / "pipeline" / "preprocess.py"),
+            code="pipeline/preprocess.py",
             inputs=[ProcessingInput(source=input_data, destination="/opt/ml/processing/input")],
             outputs=[ProcessingOutput(output_name=n, source=f"/opt/ml/processing/{n}")
                      for n in ("train", "validation", "test")],
