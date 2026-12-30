@@ -56,7 +56,11 @@ def main() -> None:
     p.add_argument("--model-dir", default=os.environ.get("SM_MODEL_DIR", "model"))
     p.add_argument("--train", default=os.environ.get("SM_CHANNEL_TRAIN", "data/train"))
     p.add_argument("--validation", default=os.environ.get("SM_CHANNEL_VALIDATION", "data/validation"))
-    args = p.parse_args()
+    # SageMaker's TensorFlow estimator also passes --model_dir (an S3 path for TF checkpoints).
+    # We save to SM_MODEL_DIR instead, so ignore that and any other extra arguments.
+    args, unknown = p.parse_known_args()
+    if unknown:
+        print("Ignoring extra arguments from SageMaker:", unknown)
 
     tf.keras.utils.set_random_seed(args.seed)
 

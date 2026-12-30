@@ -41,6 +41,11 @@ from gate import load_thresholds  # noqa: E402
 
 PIPELINE_NAME = os.environ.get("PIPELINE_NAME", "paddy-cnn-pipeline")
 MODEL_PACKAGE_GROUP = os.environ.get("MODEL_PACKAGE_GROUP", "paddy-cnn")
+# Instance types come from env vars so they can be switched to ones the account has quota for.
+PROCESSING_INSTANCE = os.environ.get("PROCESSING_INSTANCE", "ml.m5.large")
+EVAL_INSTANCE = os.environ.get("EVAL_INSTANCE", "ml.m5.xlarge")
+TRAIN_INSTANCE = os.environ.get("TRAIN_INSTANCE", "ml.m5.2xlarge")
+USE_SPOT = os.environ.get("USE_SPOT", "1") == "1"
 TF_VERSION = "2.16"   # check: must be a version with both training and serving images
 PY_VERSION = "py310"
 
@@ -53,14 +58,14 @@ def build_pipeline(role: str, bucket: str) -> Pipeline:
     input_data = ParameterString("InputDataUrl", default_value=f"s3://{bucket}/paddy/raw")
     samples_per_class = ParameterInteger("SamplesPerClass", default_value=0)
     epochs = ParameterInteger("Epochs", default_value=30)
-    train_instance = ParameterString("TrainInstanceType", default_value="ml.m5.2xlarge")
+    train_instance = ParameterString("TrainInstanceType", default_value=TRAIN_INSTANCE)
     macro_f1_min = ParameterFloat("MacroF1Min", default_value=gate["macro_f1_min"])
     accuracy_min = ParameterFloat("AccuracyMin", default_value=gate["accuracy_min"])
     recall_min = ParameterFloat("MinClassRecallMin", default_value=gate["min_class_recall_min"])
 
     # ---- 1. split ----
     splitter = SKLearnProcessor(framework_version="1.2-1", role=role, instance_count=1,
-                                instance_type="ml.m5.large", sagemaker_session=sess)
+                                instance_type=PROCESSING_INSTANCE, sagemaker_session=sess)
     step_split = ProcessingStep(
         name="SplitData",
         step_args=splitter.run(
@@ -78,7 +83,8 @@ def build_pipeline(role: str, bucket: str) -> Pipeline:
         entry_point="train.py", source_dir=SRC, role=role, instance_count=1,
         instance_type=train_instance, framework_version=TF_VERSION, py_version=PY_VERSION,
         hyperparameters={"epochs": epochs, "batch-size": 32, "learning-rate": 1e-3, "seed": 42},
-        use_spot_instances=True, max_run=3 * 3600, max_wait=4 * 3600,   # spot = ~60-70% cheaper
+        use_spot_instances=USE_SPOT, max_run=3 * 3600,      # spot = ~60-70% cheaper
+        max_wait=4 * 3600 if USE_SPOT else None,
         metric_definitions=[{"Name": "best_val_accuracy", "Regex": r"best_val_accuracy=([0-9.]+);"}],
         output_path=f"s3://{bucket}/paddy/models", sagemaker_session=sess,
     )
@@ -93,7 +99,7 @@ def build_pipeline(role: str, bucket: str) -> Pipeline:
 
     # ---- 3. evaluate ----
     evaluator = TensorFlowProcessor(framework_version=TF_VERSION, py_version=PY_VERSION, role=role,
-                                    instance_count=1, instance_type="ml.m5.xlarge",
+                                    instance_count=1, instance_type=EVAL_INSTANCE,
                                     sagemaker_session=sess)
     evaluation_report = PropertyFile(name="EvaluationReport", output_name="evaluation",
                                      path="evaluation.json")
@@ -185,9 +191,16 @@ def main() -> None:
         execution = pipeline.start(parameters=overrides or None)
         print("Started execution:", execution.arn)
         if args.wait:
-            execution.wait(delay=60, max_attempts=300)
-            for step in execution.list_steps():
-                print(f"{step['StepName']:<14} {step['StepStatus']}")
+            try:
+                execution.wait(delay=60, max_attempts=300)
+            except Exception:
+                print("Pipeline execution did not succeed.")
+            # Always show each step's status and, for failed steps, the reason.
+            for step in reversed(execution.list_steps()):
+                line = f"{step['StepName']:<14} {step['StepStatus']}"
+                if step.get("FailureReason"):
+                    line += f"\n    reason: {step['FailureReason']}"
+                print(line)
 
 
 if __name__ == "__main__":
