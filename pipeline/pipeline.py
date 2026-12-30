@@ -83,8 +83,8 @@ def build_pipeline(role: str, bucket: str) -> Pipeline:
         entry_point="train.py", source_dir=SRC, role=role, instance_count=1,
         instance_type=train_instance, framework_version=TF_VERSION, py_version=PY_VERSION,
         hyperparameters={"epochs": epochs, "batch-size": 32, "learning-rate": 1e-3, "seed": 42},
-        use_spot_instances=USE_SPOT, max_run=3 * 3600,      # spot = ~60-70% cheaper
-        max_wait=4 * 3600 if USE_SPOT else None,
+        use_spot_instances=USE_SPOT, max_run=5 * 3600,      # spot = ~60-70% cheaper
+        max_wait=6 * 3600 if USE_SPOT else None,
         metric_definitions=[{"Name": "best_val_accuracy", "Regex": r"best_val_accuracy=([0-9.]+);"}],
         output_path=f"s3://{bucket}/paddy/models", sagemaker_session=sess,
     )
