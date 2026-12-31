@@ -9,7 +9,7 @@ protected and kept reliable - not model accuracy.
 
 | Document | Link |
 | --- | --- |
-| Project proposal | [`Docs/PROPOSAL.md`](Docs/PROPOSAL.md) |
+| Project proposal | [`Docs/Project_Proposal.pdf`](Docs/Project_Proposal.pdf) |
 | Architecture diagram | [`Docs/architecture.md`](Docs/architecture.md) (also below) |
 | Technical decision note (one page) | [`Docs/TECHNICAL_DECISION_NOTE.md`](Docs/TECHNICAL_DECISION_NOTE.md) · [PDF](Docs/Technical_Decision_Note.pdf) |
 | Note with evidence screenshots | [`Docs/Technical_Decision_Note_with_Evidence.pdf`](Docs/Technical_Decision_Note_with_Evidence.pdf) |
