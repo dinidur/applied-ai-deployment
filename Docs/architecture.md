@@ -10,8 +10,11 @@ flowchart LR
 
   subgraph TRAIN["SageMaker Pipeline: paddy-cnn-pipeline"]
     S3RAW[("S3<br/>paddy/raw")] --> SPLIT["SplitData<br/>preprocess.py"]
-    SPLIT --> TR["TrainCNN<br/>train.py (spot)"]
+    SPLIT --> TR["TrainCNN<br/>train.py<br/>(MODEL_SOURCE=train)"]
+    S3PRE[("S3<br/>paddy/pretrained<br/>MP3 best_cnn.keras")] --> IMP["ImportPretrained<br/>import_model.py<br/>(MODEL_SOURCE=pretrained)"]
     TR --> EV["EvaluateCNN<br/>evaluate.py → evaluation.json"]
+    IMP --> EV
+    SPLIT -->|test split| EV
     EV --> GATE{"ReleaseGate<br/>macro F1 ≥ 0.75<br/>accuracy ≥ 0.75<br/>min class recall ≥ 0.60"}
     GATE -->|pass| REG["RegisterCNN<br/>PendingManualApproval"]
     GATE -->|fail| FAIL["GateFailed<br/>(nothing registered)"]

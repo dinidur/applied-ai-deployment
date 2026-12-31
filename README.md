@@ -7,9 +7,60 @@ endpoint identifies the disease; a **managed foundation model** (Amazon Bedrock)
 label into short, safe field advice. The focus is how the two are deployed, released,
 protected and kept reliable - not model accuracy.
 
-Architecture diagram: [`Docs/architecture.md`](Docs/architecture.md) ·
-Decision note: [`Docs/TECHNICAL_DECISION_NOTE.md`](Docs/TECHNICAL_DECISION_NOTE.md) ·
-Evidence: [`Docs/EVIDENCE.md`](Docs/EVIDENCE.md)
+| Document | Link |
+| --- | --- |
+| Project proposal | [`Docs/PROPOSAL.md`](Docs/PROPOSAL.md) |
+| Architecture diagram | [`Docs/architecture.md`](Docs/architecture.md) (also below) |
+| Technical decision note (one page) | [`Docs/TECHNICAL_DECISION_NOTE.md`](Docs/TECHNICAL_DECISION_NOTE.md) · [PDF](Docs/Technical_Decision_Note.pdf) |
+| Note with evidence screenshots | [`Docs/Technical_Decision_Note_with_Evidence.pdf`](Docs/Technical_Decision_Note_with_Evidence.pdf) |
+| Evidence checklist per rubric item | [`Docs/EVIDENCE.md`](Docs/EVIDENCE.md) |
+| AWS setup steps | [`Docs/AWS_SETUP.md`](Docs/AWS_SETUP.md) |
+
+## Project proposal
+
+I propose a decision-support prototype for paddy (rice) leaf disease diagnosis in Sri Lanka. The target users are farmers and agricultural extension officers. In the workflow, a user takes a photo of a diseased leaf in the field and submits it, with an optional short note, through an authenticated API. A custom CNN, reused from my earlier project and retrained in an AWS SageMaker pipeline, classifies the leaf into one of ten classes (nine diseases or healthy). A managed foundation model on Amazon Bedrock then turns the predicted label into a short, plain-language explanation and safe, general field-management steps, and tells the user when to contact an extension officer. The CNN is trained on the public Paddy Doctor dataset from Kaggle (10,407 labelled images), and all farmer details used for testing (names, NIC and phone numbers) are fabricated. The prototype will be built on AWS using SageMaker, Bedrock, API Gateway and Lambda. A key failure scenario is a misclassification, for example brown spot predicted as blast. The farmer would then get advice for the wrong disease, could apply the wrong treatment, and might lose time and money while the real disease spreads and reduces yield. To limit this risk, low-confidence predictions will not be sent to the foundation model, and all advice will ask the user to confirm with an extension officer before any chemical treatment.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph DEV["Developer / GitHub"]
+    GH["GitHub repo"] -->|"push / manual"| CI["ci.yml<br/>unit tests + local gate test"]
+    GH -->|"pipeline/** changed"| TRW["train.yml<br/>(OIDC role)"]
+    GH -->|"manual: deploy / rollback / verify"| DPW["deploy.yml<br/>(OIDC role, 'production' env)"]
+  end
+
+  subgraph TRAIN["SageMaker Pipeline: paddy-cnn-pipeline"]
+    S3RAW[("S3<br/>paddy/raw")] --> SPLIT["SplitData<br/>preprocess.py"]
+    SPLIT --> TR["TrainCNN<br/>train.py<br/>(MODEL_SOURCE=train)"]
+    S3PRE[("S3<br/>paddy/pretrained<br/>MP3 best_cnn.keras")] --> IMP["ImportPretrained<br/>import_model.py<br/>(MODEL_SOURCE=pretrained)"]
+    TR --> EV["EvaluateCNN<br/>evaluate.py → evaluation.json"]
+    IMP --> EV
+    SPLIT -->|test split| EV
+    EV --> GATE{"ReleaseGate<br/>macro F1 ≥ 0.75<br/>accuracy ≥ 0.75<br/>min class recall ≥ 0.60"}
+    GATE -->|pass| REG["RegisterCNN<br/>PendingManualApproval"]
+    GATE -->|fail| FAIL["GateFailed<br/>(nothing registered)"]
+  end
+  TRW --> SPLIT
+
+  REG --> MR[("Model Registry<br/>group: paddy-cnn<br/>v1, v2, ...")]
+  HUMAN(["Reviewer<br/>approve_model.py"]) -->|Approved / Rejected| MR
+  DPW -->|"only Approved versions"| MR
+  DPW --> EP["SageMaker Serverless Endpoint<br/>paddy-cnn-endpoint<br/>(tagged with model package ARN)"]
+
+  subgraph SERVE["Inference + Foundation model"]
+    USER(["Farmer / field officer app"]) -->|"SigV4-signed POST /diagnose"| APIGW["API Gateway<br/>AWS_IAM auth, throttling"]
+    APIGW --> L["Lambda handler.py"]
+    L -->|"1. classify"| EP
+    L -->|"2. redact PII"| PII["regex (NIC, phone, email)<br/>+ Amazon Comprehend"]
+    L -->|"3. advice"| BR["Amazon Bedrock<br/>+ Guardrail"]
+    L -->|"4. validate + safety check"| OG["output_guard.py"]
+    L -.->|"any FM-side failure"| FB["static reviewed advice<br/>fallback.py"]
+  end
+  L --> CW[("CloudWatch logs<br/>no notes, no images")]
+```
+
+Failure paths and details: [`Docs/architecture.md`](Docs/architecture.md).
 
 ## Reused vs new
 
