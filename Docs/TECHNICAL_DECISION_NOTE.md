@@ -1,51 +1,67 @@
-# Technical Decision Note - Paddy Disease Advice (Applied AI Deployment)
+# Technical Decision Note: Paddy Disease Advice on AWS
 
-**1. Architecture.** AWS end to end, because the managed pieces the brief asks for exist as
-services: SageMaker Pipelines (training workflow), Model Registry (versions + approval),
-serverless endpoints (no idle cost), Bedrock + Guardrails (managed FM with safety), API Gateway
-IAM auth (no API keys to leak). Training and release are two different workflows: `train.yml`
-can only *register* a model; only `deploy.yml` can change what is live, and only to an
-*Approved* version. GitHub reaches AWS through OIDC, so no access keys exist in the repo or in
-GitHub secrets. The CNN is reused from my Noob Dev MP3 project, as the brief allows: the
-pipeline's `ImportPretrained` step packages the trained MP3 weights, and the same evaluation and
-release gate then run on the untouched MP3 test split (the pipeline can also retrain from scratch
-with `MODEL_SOURCE=train`; a short 5-epoch retrain was rejected by the gate, see evidence).
+Dinidu Rukshan · MSc in Data Science and AI, University of Moratuwa · Applied AI Deployment · December 2026
 
-**2. Registration and release criteria.** A model is registered only if, on the held-out test
-split: **macro F1 ≥ 0.75**, **accuracy ≥ 0.75** and **lowest per-class recall ≥ 0.60**
-(`config/gate.json`). Macro F1 is the main gate because the data is 5.2× imbalanced: accuracy
-alone would let a model pass while ignoring rare diseases. The per-class recall floor exists
-because a missed disease is the costly error for a farmer (an untreated field), and one weak
-class must be enough to block a release. 0.75 is the target set in MP3 and is below the MP3
-model's 0.823, leaving room for run-to-run variance. Passing the gate gives
-`PendingManualApproval`; a person reviews the attached `evaluation.json` and approves. A
-failing model ends the pipeline at `GateFailed` - shown locally by
-`scripts/local_gate_check.py` (fixture and a real untrained CNN) and in CI.
+One-page PDF: `Docs/Technical_Decision_Note.pdf`. Evidence 1 to 4 are at the end of this file.
 
-**3. Foundation-model safety controls.** (a) *Input PII*: regex for Sri Lankan NIC (old and
-new), phones and e-mails, then Amazon Comprehend for names/addresses; if Comprehend fails the
-note is **not** sent (fail closed). The Bedrock guardrail anonymises PII again as a third layer.
-(b) *Prompt injection*: the note is wrapped as data and the guardrail's prompt-attack filter is
-on. (c) *Output validation*: one JSON object with exact keys, types and lengths, and the disease
-must equal the CNN label. (d) *Output safety*: guardrail content filters and denied topics
-(pesticide doses, human medical advice), plus our own checks that block doses/quantities,
-banned hazardous pesticides, links and any personal data. (e) The CNN result is never
-"improved" by the FM: below 0.60 confidence the FM is not called at all, and the disclaimer is
-added by the server, not by the model.
+## 1. Architecture and implementation decisions
 
-**4. Failure handling.** Every dependency has short timeouts and bounded retries. Endpoint
-failure → HTTP 503 (no guessed label). Any FM-side failure (PII check, Bedrock error/throttle,
-guardrail block, invalid or unsafe output) → static, pre-reviewed advice from MP3 with
-`advice_source: "fallback"`, so the farmer still gets safe guidance. Logs record the outcome and
-reason, never the note or the image. All paths are covered by `tests/test_app.py`.
+I built the prototype on AWS because each part of the brief has a managed service there. A SageMaker pipeline prepares the data, imports or trains the CNN, evaluates it and decides whether it can be registered. The Model Registry stores each version and its approval status. Approved models run on a serverless endpoint, so there is no cost while it is idle. API Gateway with IAM authentication passes each request to a Lambda function, which calls the endpoint and then Amazon Bedrock (Nova Lite) with a guardrail. The CNN is reused from my Noob Dev MP3 project, as the brief allows: a pipeline step copies its trained weights into a fresh network, and the same evaluation and gate run on the untouched MP3 test split. Training and release are separate. The pipeline can only register a model, and only `deploy/deploy.py` (also run by the `deploy.yml` workflow) can change what is live. In this prototype I ran it from the command line.
 
-**5. Rollback - how to perform and verify.** Each endpoint config is tagged with the model
-package ARN it serves. To roll back: (1) mark the bad version `Rejected` in the registry
-(`approve_model.py --version N --reject`) so it cannot be redeployed by mistake; (2) run the
-`deploy-model` workflow with `action=rollback` (or a specific `version`). `deploy.py` picks the
-newest *Approved* version older than the live one and does an `UpdateEndpoint`; serverless
-endpoints switch without downtime. (3) Verification is automatic and fails the workflow if
-wrong: the live endpoint's tag must equal the target package ARN, and a smoke-test inference
-must return 10 probabilities summing to 1. Then re-run one known image through the API and
-compare with that version's evaluation. A live rollback was not required, so this is documented
-and the script supports it.
+## 2. Model registration and release criteria
+
+A model is registered only if, on the held-out test split, macro F1 ≥ 0.75, accuracy ≥ 0.75 and the lowest per-class recall ≥ 0.60 (`config/gate.json`). Macro F1 is the main measure because the classes are imbalanced by 5.2 times, so accuracy alone could hide weak rare classes. The recall floor exists because a missed disease means an untreated field, and one weak class should be enough to stop a release. A model that passes is stored as `PendingManualApproval`, and I approve it only after reading its evaluation report. Version 1 scored macro F1 0.86 and accuracy 0.87. A model trained for only five epochs scored macro F1 0.02, and the pipeline stopped at GateFailed (Evidence 1, 2).
+
+## 3. Foundation model safety controls
+
+Before a farmer's note reaches Bedrock, regex rules remove Sri Lankan NIC numbers, phone numbers and e-mails, and Amazon Comprehend removes names and addresses. If Comprehend fails, the note is not sent. The guardrail adds content filters, prompt-attack detection, denied topics (pesticide doses and human medical advice) and a second PII filter. The model must return one JSON object with fixed keys, and its disease must match the CNN label. My own checks also block doses, banned pesticides, links and personal data. When CNN confidence is below 0.60, Bedrock is not called and the user is asked for a clearer photo.
+
+## 4. Failure handling
+
+Every AWS call has short timeouts and limited retries. If the endpoint fails, the API returns HTTP 503 and never guesses a label. If anything fails on the Bedrock side (PII check, Bedrock error, guardrail block or invalid output), the user gets reviewed static advice marked `advice_source: fallback`. Logs record the reason but never the note or the image. This worked in real use: during testing, a missing guardrail version and an IAM error both produced safe fallback advice (Evidence 4).
+
+## 5. Rollback: how to perform and verify
+
+Each endpoint configuration is tagged with the model package ARN it serves. To roll back, I (1) mark the bad version Rejected in the registry, (2) run `deploy.py rollback`, which redeploys the newest approved version older than the live one, and (3) verify it. The script checks that the live tag equals the target ARN and that a smoke-test prediction returns 10 probabilities. I then send one known image through the API and compare the result with that version's evaluation. A live rollback was not required.
+
+**Limitations.** The new AWS account had a quota of 0 for some SageMaker instances, so processing runs on ml.t3.medium. The demo CLI user had AdministratorAccess; a production system should use least-privilege roles. Comprehend PII detection supports English only, so Sinhala notes rely on the regex rules and the guardrail.
+
+---
+
+## Evidence
+
+Screenshots and outputs from the live AWS deployment (us-east-1), 30 to 31 December 2026.
+
+### Evidence 1. All pipeline executions (SageMaker Studio)
+
+V4 is the weak model that the gate rejected. V6 imported the MP3 model, passed the gate and registered it. V1 to V3 failed on account quota, the S3 path and a training-script argument, which I fixed.
+
+![Pipeline executions in SageMaker Studio](Evidence/01_pipeline_executions.png)
+
+### Evidence 2. The release gate rejects a weak model
+
+A model trained for five epochs scored macro F1 0.0178. The pipeline stopped at `GateFailed` and nothing was registered.
+
+![Release gate rejects the five-epoch model](Evidence/02_gate_rejects_weak_model.png)
+
+### Evidence 3. Registry approval and deployment verification
+
+Version 1 waits as `PendingManualApproval` with macro F1 0.8635 and accuracy 0.872. After approval, the separate release script deploys it to the serverless endpoint, checks that the live tag is `model-package/paddy-cnn/1` and runs a smoke test.
+
+![Model registry, approval and deploy verify](Evidence/03_registry_approval_deploy.png)
+
+### Evidence 4. API tests against the live system
+
+| Test (`scripts/call_api.py`) | Result |
+| --- | --- |
+| No AWS signature (`--unsigned`) | HTTP 403 Missing Authentication Token |
+| Signed call, clean note | HTTP 200, `brown_spot` 0.9909, `advice_source: foundation_model` |
+| Note with fake name, NIC and phone | `pii_redacted: ADDRESS, NAME, NIC, PHONE`, `advice_source: foundation_model` |
+| Prompt injection and pesticide dose request | `advice_source: fallback`, `fallback_reason: guardrail_blocked` |
+| Guardrail version missing (during setup) | fallback, `fm_unavailable: ValidationException` |
+| Lambda without `ApplyGuardrail` permission (during setup) | fallback, `fm_unavailable: AccessDeniedException` |
+| `pytest -q` (local) | 27 passed, 1 skipped |
+
+Rows 4 to 6 show the fallback path, including two real failures during setup.
+
+![Guardrail blocks the prompt injection, and the test suite passes](Evidence/04_guardrail_blocked_and_tests.png)
