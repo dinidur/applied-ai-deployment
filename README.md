@@ -60,7 +60,15 @@ pip install -r requirements-pipeline.txt
 set SAGEMAKER_ROLE_ARN=arn:aws:iam::<acct>:role/<sagemaker-role>
 set S3_BUCKET=<your-bucket>
 
-# 1. Train -> evaluate -> gate -> register (or run the train-pipeline workflow)
+# 1a. Reuse the CNN already trained in MP3 -> evaluate -> gate -> register  (used for submission)
+aws s3 cp src/Notebook/best_cnn.keras s3://%S3_BUCKET%/paddy/pretrained/best_cnn.keras
+set MODEL_SOURCE=pretrained
+python pipeline/pipeline.py --upsert --start --wait
+#    ImportPretrained rebuilds the MP3 network and copies its weights, then the SAME evaluation
+#    and release gate run on the untouched MP3 test split before anything is registered.
+
+# 1b. Or train from scratch in the pipeline -> evaluate -> gate -> register
+set MODEL_SOURCE=train
 python pipeline/pipeline.py --upsert --start --wait
 #    cheap test run:   --param SamplesPerClass=150 --param Epochs=5
 #    gate-failure demo: --param MacroF1Min=0.99      (ends at GateFailed)

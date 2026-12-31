@@ -48,7 +48,8 @@ def generate_advice(client, disease: str, confidence: float, safe_note: str, dis
     try:
         resp = client.converse(**kwargs)
     except Exception as exc:   # throttling, timeout, access denied, service down
-        raise FMUnavailable(type(exc).__name__) from exc
+        # AWS error text holds no user data; it goes to the log only, never to the user.
+        raise FMUnavailable(f"{type(exc).__name__}: {str(exc)[:600]}") from exc
 
     if resp.get("stopReason") == "guardrail_intervened":
         raise FMBlocked("guardrail_intervened")

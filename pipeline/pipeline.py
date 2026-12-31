@@ -46,6 +46,10 @@ PROCESSING_INSTANCE = os.environ.get("PROCESSING_INSTANCE", "ml.m5.large")
 EVAL_INSTANCE = os.environ.get("EVAL_INSTANCE", "ml.m5.xlarge")
 TRAIN_INSTANCE = os.environ.get("TRAIN_INSTANCE", "ml.m5.2xlarge")
 USE_SPOT = os.environ.get("USE_SPOT", "1") == "1"
+# MODEL_SOURCE=train      -> train the CNN from scratch in the pipeline (TrainCNN step)
+# MODEL_SOURCE=pretrained -> reuse the CNN already trained in Noob Dev MP3 (ImportPretrained step).
+#                            It is still evaluated and gated before it can be registered.
+MODEL_SOURCE = os.environ.get("MODEL_SOURCE", "train")
 TF_VERSION = "2.16"   # check: must be a version with both training and serving images
 PY_VERSION = "py310"
 
@@ -62,6 +66,9 @@ def build_pipeline(role: str, bucket: str) -> Pipeline:
     macro_f1_min = ParameterFloat("MacroF1Min", default_value=gate["macro_f1_min"])
     accuracy_min = ParameterFloat("AccuracyMin", default_value=gate["accuracy_min"])
     recall_min = ParameterFloat("MinClassRecallMin", default_value=gate["min_class_recall_min"])
+    pretrained_url = ParameterString("PretrainedModelUrl",
+                                     default_value=f"s3://{bucket}/paddy/pretrained/best_cnn.keras")
+    pretrained = MODEL_SOURCE == "pretrained"
 
     # ---- 1. split ----
     splitter = SKLearnProcessor(framework_version="1.2-1", role=role, instance_count=1,
@@ -73,12 +80,32 @@ def build_pipeline(role: str, bucket: str) -> Pipeline:
             inputs=[ProcessingInput(source=input_data, destination="/opt/ml/processing/input")],
             outputs=[ProcessingOutput(output_name=n, source=f"/opt/ml/processing/{n}")
                      for n in ("train", "validation", "test")],
-            arguments=["--samples-per-class", samples_per_class.to_string()],
+            # Pretrained mode always uses the full data: the same seed-42 70/15/15 split as MP3,
+            # so the test images are ones the reused model has never seen.
+            arguments=["--samples-per-class", "0" if pretrained else samples_per_class.to_string()],
         ),
     )
     split_out = step_split.properties.ProcessingOutputConfig.Outputs
 
-    # ---- 2. train ----
+    # ---- 2a. import the MP3 model (pretrained mode) ----
+    if pretrained:
+        importer = TensorFlowProcessor(framework_version=TF_VERSION, py_version=PY_VERSION,
+                                       role=role, instance_count=1, instance_type=EVAL_INSTANCE,
+                                       sagemaker_session=sess)
+        step_model = ProcessingStep(
+            name="ImportPretrained",
+            step_args=importer.run(
+                code="import_model.py", source_dir=SRC,
+                inputs=[ProcessingInput(source=pretrained_url,
+                                        destination="/opt/ml/processing/input/model")],
+                outputs=[ProcessingOutput(output_name="model", source="/opt/ml/processing/output")],
+            ),
+        )
+        model_artifact = Join(on="/", values=[
+            step_model.properties.ProcessingOutputConfig.Outputs["model"].S3Output.S3Uri,
+            "model.tar.gz"])
+
+    # ---- 2b. train ----
     estimator = TensorFlow(
         entry_point="train.py", source_dir=SRC, role=role, instance_count=1,
         instance_type=train_instance, framework_version=TF_VERSION, py_version=PY_VERSION,
@@ -88,14 +115,16 @@ def build_pipeline(role: str, bucket: str) -> Pipeline:
         metric_definitions=[{"Name": "best_val_accuracy", "Regex": r"best_val_accuracy=([0-9.]+);"}],
         output_path=f"s3://{bucket}/paddy/models", sagemaker_session=sess,
     )
-    step_train = TrainingStep(
+    step_train = None if pretrained else TrainingStep(
         name="TrainCNN",
         step_args=estimator.fit(inputs={
             "train": TrainingInput(split_out["train"].S3Output.S3Uri),
             "validation": TrainingInput(split_out["validation"].S3Output.S3Uri),
         }),
     )
-    model_artifact = step_train.properties.ModelArtifacts.S3ModelArtifacts
+    if not pretrained:
+        step_model = step_train
+        model_artifact = step_train.properties.ModelArtifacts.S3ModelArtifacts
 
     # ---- 3. evaluate ----
     evaluator = TensorFlowProcessor(framework_version=TF_VERSION, py_version=PY_VERSION, role=role,
@@ -157,9 +186,9 @@ def build_pipeline(role: str, bucket: str) -> Pipeline:
 
     return Pipeline(
         name=PIPELINE_NAME,
-        parameters=[input_data, samples_per_class, epochs, train_instance,
+        parameters=[input_data, samples_per_class, epochs, train_instance, pretrained_url,
                     macro_f1_min, accuracy_min, recall_min],
-        steps=[step_split, step_train, step_eval, step_gate],
+        steps=[step_split, step_model, step_eval, step_gate],
         sagemaker_session=sess,
     )
 

@@ -58,11 +58,13 @@ Resources:
             - Effect: Allow
               Action: bedrock:InvokeModel
               Resource:
-                - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/*
+                - arn:aws:bedrock:*::foundation-model/*
                 - !Sub arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*
             - Effect: Allow
               Action: bedrock:ApplyGuardrail
-              Resource: !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/${GuardrailId}
+              Resource:   # the guardrail (id and id:version), in any region if cross-region is on
+                - !Sub arn:aws:bedrock:*:${AWS::AccountId}:guardrail/${GuardrailId}*
+                - !Sub arn:aws:bedrock:*:${AWS::AccountId}:guardrail-profile/*
             - Effect: Allow
               Action: comprehend:DetectPiiEntities
               Resource: "*"

@@ -23,3 +23,11 @@ dataset/
 *.tar.gz
 Demo/*.mp4
 .aws-sam/
+
+# Local session settings
+env.ps1
+demo.ps1
+demo_out/
+demo_prep.bat
+demo_auto.ps1
+run_demo.bat

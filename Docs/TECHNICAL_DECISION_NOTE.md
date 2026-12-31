@@ -6,8 +6,10 @@ serverless endpoints (no idle cost), Bedrock + Guardrails (managed FM with safet
 IAM auth (no API keys to leak). Training and release are two different workflows: `train.yml`
 can only *register* a model; only `deploy.yml` can change what is live, and only to an
 *Approved* version. GitHub reaches AWS through OIDC, so no access keys exist in the repo or in
-GitHub secrets. The CNN (architecture, class weights, split) is reused from my Noob Dev MP3
-project; this assessment adds everything around it.
+GitHub secrets. The CNN is reused from my Noob Dev MP3 project, as the brief allows: the
+pipeline's `ImportPretrained` step packages the trained MP3 weights, and the same evaluation and
+release gate then run on the untouched MP3 test split (the pipeline can also retrain from scratch
+with `MODEL_SOURCE=train`; a short 5-epoch retrain was rejected by the gate, see evidence).
 
 **2. Registration and release criteria.** A model is registered only if, on the held-out test
 split: **macro F1 ≥ 0.75**, **accuracy ≥ 0.75** and **lowest per-class recall ≥ 0.60**

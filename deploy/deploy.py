@@ -79,6 +79,9 @@ def smoke_test() -> dict:
 
 
 def deploy(package_arn: str, reason: str) -> None:
+    if not os.environ.get("SAGEMAKER_ROLE_ARN"):
+        sys.exit("Set SAGEMAKER_ROLE_ARN first, e.g. "
+                 '$env:SAGEMAKER_ROLE_ARN = "arn:aws:iam::<account>:role/paddy-sagemaker-role"')
     pkg = sm.describe_model_package(ModelPackageName=package_arn)
     if pkg["ModelApprovalStatus"] != "Approved":
         sys.exit(f"Refusing to deploy {package_arn}: status is {pkg['ModelApprovalStatus']}")
